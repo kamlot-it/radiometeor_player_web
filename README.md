@@ -28,4 +28,4 @@ Odtwarzacz Radia Meteor w przeglądarce, na telefonie i na komputerze. Jeden prz
 
 ### Dla opiekunów repozytorium
 
-To repozytorium służy tylko do publikacji (GitHub Pages). Pliki strony są **generowane automatycznie** z [kamlot-it/radio_meteor_player](https://github.com/kamlot-it/radio_meteor_player) po każdym merge'u do `master`, więc ręczne zmiany znikną przy następnej publikacji. Zostają tylko `README.md`, katalog `readme/` i `CNAME`.
+To repozytorium służy tylko do publikacji (GitHub Pages). Pliki strony są **generowane automatycznie** z repozytorium aplikacji po każdej zmianie w jego gałęzi `master`, więc ręczne zmiany znikną przy następnej publikacji. Zostają tylko `README.md`, katalog `readme/` i `CNAME`.
