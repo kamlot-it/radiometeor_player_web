@@ -1,6 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pl">
 <head>
+  <!-- viewport-fit=cover lets the app draw under notches and the home bar;
+       the layout then pads itself with the safe-area insets. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Required for iOS to treat this like an app -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
 
@@ -19,6 +22,94 @@
       margin: 0;
       padding: 0;
     }
+
+    /* Static first paint: the app's shape, shown while Flutter downloads
+       and boots, then removed on Flutter's first frame. Narrow screens get
+       the player; from 900px it mirrors the wide layout, with the player
+       column on the left and the schedule sheet beside it. */
+    #rm-shell {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: flex;
+      box-sizing: border-box;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right)
+               env(safe-area-inset-bottom) env(safe-area-inset-left);
+      background: #000;
+      transition: opacity 220ms ease-out;
+    }
+    #rm-shell.rm-gone { opacity: 0; pointer-events: none; }
+    #rm-shell .rm-player {
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+    }
+    #rm-shell .rm-logo {
+      position: absolute;
+      top: 17px;
+      left: 16px;
+      height: 30px;
+      opacity: 0.9;
+    }
+    #rm-shell .rm-block {
+      background: linear-gradient(90deg, #262321 0%, #302c29 50%, #262321 100%);
+      background-size: 200% 100%;
+      animation: rm-shimmer 1.4s linear infinite;
+    }
+    #rm-shell .rm-cover {
+      width: min(72vw, 340px, calc(100vh - 330px));
+      min-width: 120px;
+      aspect-ratio: 1;
+      border-radius: 6px;
+    }
+    #rm-shell .rm-line { height: 18px; border-radius: 4px; }
+    #rm-shell .rm-play { width: 88px; height: 88px; border-radius: 50%; background: #FF6600; margin-top: 12px; }
+    #rm-shell .rm-sched { display: none; }
+    @keyframes rm-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    @media (prefers-reduced-motion: reduce) { #rm-shell .rm-block { animation: none; } }
+
+    @media (min-width: 900px) {
+      #rm-shell .rm-player { flex: 0 0 clamp(360px, 38vw, 520px); }
+      #rm-shell .rm-cover { width: min(440px, calc(100vh - 330px), calc(clamp(360px, 38vw, 520px) - 64px)); }
+      #rm-shell .rm-sched {
+        display: block;
+        flex: 1;
+        min-width: 0;
+        margin: 12px 12px 12px 0;
+        border-radius: 12px;
+        background: #000;
+        overflow: hidden;
+      }
+      /* The page behind the sheet is graphite, as in the app. */
+      #rm-shell { background: #110f0e; }
+      #rm-shell .rm-sched-inner { max-width: 960px; padding: 24px 28px; box-sizing: border-box; }
+      #rm-shell .rm-week { height: 52px; border-radius: 12px; }
+      #rm-shell .rm-status { height: 10px; width: 150px; border-radius: 3px; margin-top: 26px; }
+      #rm-shell .rm-days { display: flex; margin: 30px 0 28px; }
+      #rm-shell .rm-days > span { flex: 1; display: flex; justify-content: center; }
+      #rm-shell .rm-days > span > div { width: 30px; height: 14px; border-radius: 4px; }
+      #rm-shell .rm-row { display: flex; margin-top: 2px; }
+      #rm-shell .rm-time { flex: 0 0 60px; padding-top: 18px; display: flex; justify-content: flex-end; }
+      #rm-shell .rm-time > div { height: 16px; width: 46px; border-radius: 4px; }
+      #rm-shell .rm-rail { flex: 0 0 3px; background: #34302D; margin-left: 12px; }
+      #rm-shell .rm-text { flex: 1; padding: 18px 0 30px 14px; display: flex; flex-direction: column; gap: 10px; }
+      #rm-shell .rm-text > div { height: 18px; border-radius: 4px; }
+      #rm-shell .rm-text > div + div { height: 12px; }
+    }
+
+    /* Flutter web does not report safe-area insets to the app, so keep its
+       view clear of notches and the home bar; the black body fills the gaps.
+       !important beats the inline offsets the engine sets on the view. */
+    flutter-view {
+      top: env(safe-area-inset-top) !important;
+      right: env(safe-area-inset-right) !important;
+      bottom: env(safe-area-inset-bottom) !important;
+      left: env(safe-area-inset-left) !important;
+    }
   </style>
   <base href="/">
 
@@ -28,9 +119,8 @@
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Radio Meteor Player">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <meta name="apple-mobile-web-app-title" content="Radio Meteor">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="icons/Icon-192.png"/>
@@ -86,6 +176,44 @@
   </script>
 </head>
 <body>
+  <div id="rm-shell" aria-label="Ładowanie odtwarzacza" role="status">
+    <div class="rm-player">
+      <img class="rm-logo" src="assets/assets/images/rm_logowhite.png" alt="Radio Meteor">
+      <div class="rm-block rm-cover"></div>
+      <div class="rm-block rm-line" style="width: 220px"></div>
+      <div class="rm-block rm-line" style="width: 130px; height: 14px"></div>
+      <div class="rm-play" aria-hidden="true"></div>
+    </div>
+    <div class="rm-sched" aria-hidden="true">
+      <div class="rm-sched-inner">
+        <div class="rm-block rm-week"></div>
+        <div class="rm-block rm-status"></div>
+        <div class="rm-days">
+          <span><div class="rm-block"></div></span><span><div class="rm-block"></div></span><span><div class="rm-block"></div></span><span><div class="rm-block"></div></span><span><div class="rm-block"></div></span><span><div class="rm-block"></div></span><span><div class="rm-block"></div></span>
+        </div>
+        <div class="rm-row"><div class="rm-time"><div class="rm-block"></div></div><div class="rm-rail"></div><div class="rm-text"><div class="rm-block" style="width: 62%"></div><div class="rm-block" style="width: 34%"></div></div></div>
+        <div class="rm-row"><div class="rm-time"><div class="rm-block"></div></div><div class="rm-rail"></div><div class="rm-text"><div class="rm-block" style="width: 48%"></div><div class="rm-block" style="width: 26%"></div></div></div>
+        <div class="rm-row"><div class="rm-time"><div class="rm-block"></div></div><div class="rm-rail"></div><div class="rm-text"><div class="rm-block" style="width: 70%"></div><div class="rm-block" style="width: 40%"></div></div></div>
+        <div class="rm-row"><div class="rm-time"><div class="rm-block"></div></div><div class="rm-rail"></div><div class="rm-text"><div class="rm-block" style="width: 55%"></div><div class="rm-block" style="width: 30%"></div></div></div>
+        <div class="rm-row"><div class="rm-time"><div class="rm-block"></div></div><div class="rm-rail"></div><div class="rm-text"><div class="rm-block" style="width: 44%"></div><div class="rm-block" style="width: 22%"></div></div></div>
+        <div class="rm-row"><div class="rm-time"><div class="rm-block"></div></div><div class="rm-rail"></div><div class="rm-text"><div class="rm-block" style="width: 66%"></div><div class="rm-block" style="width: 36%"></div></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      // The engine replaces our viewport tag with its own at boot, dropping
+      // viewport-fit=cover (needed for env(safe-area-inset-*) to be non-zero).
+      var vp = document.querySelector('meta[name="viewport"]');
+      if (vp && vp.content.indexOf('viewport-fit') === -1) {
+        vp.content += ', viewport-fit=cover';
+      }
+      var shell = document.getElementById('rm-shell');
+      if (!shell) return;
+      shell.classList.add('rm-gone');
+      setTimeout(function () { shell.remove(); }, 260);
+    });
+  </script>
   <script>
     (async function () {
       if (window.__radioMeteorPrepareFlutterAssets) {
