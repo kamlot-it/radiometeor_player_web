@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Radio Meteor na TV</title>
+<!-- Our Chromecast receiver: the sender casts the stream, this page shows
+     what is on air. It reads the title and cover itself, so a new track does
+     not interrupt the sound. Register its address in the Google Cast SDK
+     Developer Console as a Custom Receiver. -->
+<style>
+  @font-face { font-family: Poppins; src: url(../assets/assets/fonts/Poppins-Regular.ttf); }
+  @font-face { font-family: Poppins; font-weight: 600; src: url(../assets/assets/fonts/Poppins-SemiBold.ttf); }
+  @font-face { font-family: Poppins; font-weight: 700; src: url(../assets/assets/fonts/Poppins-Bold.ttf); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff;
+    font-family: Poppins, sans-serif; }
+  /* The element the Cast framework plays through; only its sound is wanted. */
+  video { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  #backdrop { position: fixed; inset: -10vmax; background: center / cover; opacity: .45;
+    filter: blur(5vmax); }
+  #shade { position: fixed; inset: 0; background: linear-gradient(90deg, #0006, #000c); }
+  main { position: fixed; inset: 7vh 6vw; display: flex; flex-direction: column; }
+  #station { height: 8vh; align-self: flex-start; }
+  #now { flex: 1; display: flex; align-items: center; gap: 4.5vw; min-height: 0; }
+  #cover { width: 58vh; height: 58vh; object-fit: cover; border-radius: 3vh;
+    background: #1a1817; flex: none; }
+  #words { min-width: 0; }
+  h1 { margin: 0; font-size: 7.5vh; line-height: 1.15; font-weight: 700;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  h2 { margin: 2vh 0 0; font-size: 4.2vh; line-height: 1.3; font-weight: 400; color: #b8b1ab; }
+  #live { margin-top: 5vh; font-size: 3.2vh; font-weight: 600; display: flex;
+    align-items: center; gap: 1.4vh; color: #ff3b30; }
+  #live i { width: 1.8vh; height: 1.8vh; border-radius: 50%; background: currentColor; }
+</style>
+</head>
+<body>
+<video class="castMediaElement" autoplay></video>
+<div id="backdrop"></div><div id="shade"></div>
+<main>
+  <img id="station" src="../assets/assets/images/rm_logowhite.png" alt="Radio Meteor">
+  <div id="now">
+    <img id="cover" src="../assets/assets/images/logo.png" alt="">
+    <div id="words">
+      <h1 id="title">Radio Meteor</h1>
+      <h2 id="artist"></h2>
+      <div id="live"><i></i>Na żywo</div>
+    </div>
+  </div>
+</main>
+<script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+<script>
+'use strict';
+const LOGO = '../assets/assets/images/logo.png';
+const STATUS = 'https://icecast.radiometeor.pl/status-json.xsl';
+const $ = (id) => document.getElementById(id);
+let shown = null;
+
+function show(cover) {
+  $('cover').src = cover || LOGO;
+  $('backdrop').style.backgroundImage = 'url("' + (cover || LOGO) + '")';
+}
+
+// Deezer and iTunes answer scripts on any page only through JSONP.
+function jsonp(url) {
+  return new Promise((done) => {
+    const name = 'cover' + Math.random().toString(36).slice(2);
+    const script = document.createElement('script');
+    const finish = (data) => {
+      clearTimeout(timer); window[name] = () => {}; script.remove(); done(data);
+    };
+    const timer = setTimeout(() => finish(null), 6000);
+    window[name] = finish;
+    script.onerror = () => finish(null);
+    script.src = url + '&callback=' + name;
+    document.head.appendChild(script);
+  });
+}
+
+const plain = (s) => (s || '').toLowerCase().normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '');
+
+/** A cover only from a result by the same artist, so never a stranger's. */
+async function findCover(artist, title) {
+  if (!artist) return null;
+  const first = plain(artist.split(/,| feat\.? | ft\.? | x | vs\.? |&/i)[0]);
+  const same = (name) => {
+    const n = plain(name);
+    return n && first && (n.includes(first) || first.includes(n));
+  };
+  const term = encodeURIComponent(artist.split(',')[0] + ' ' + title.replace(/\(.*?\)/g, ''));
+  const deezer = await jsonp('https://api.deezer.com/search?output=jsonp&limit=10&q=' + term);
+  const d = deezer && (deezer.data || []).find((r) => same(r.artist && r.artist.name));
+  if (d && d.album && d.album.cover_xl) return d.album.cover_xl;
+  const itunes = await jsonp(
+    'https://itunes.apple.com/search?entity=song&country=PL&limit=10&term=' + term);
+  const i = itunes && (itunes.results || []).find((r) => same(r.artistName));
+  return i ? i.artworkUrl100.replace('100x100', '600x600') : null;
+}
+
+async function poll() {
+  try {
+    const data = await (await fetch(STATUS, { cache: 'no-store' })).json();
+    const source = data.icestats.source;
+    const raw = (Array.isArray(source) ? source[0] : source).title;
+    if (!raw || raw === shown) return;
+    shown = raw;
+    const at = raw.indexOf(' - ');
+    const artist = at < 0 ? '' : raw.slice(0, at).trim();
+    const title = at < 0 ? raw.trim() : raw.slice(at + 3).trim();
+    const cover = await findCover(artist, title);
+    if (raw !== shown) return;
+    // Words and picture change together.
+    $('title').textContent = title;
+    $('artist').textContent = artist;
+    show(cover);
+  } catch (e) {
+    console.warn('Now playing not read', e);
+  }
+}
+
+show(null);
+poll();
+setInterval(poll, 5000);
+if (window.cast) cast.framework.CastReceiverContext.getInstance().start();
+</script>
+</body>
+</html>
