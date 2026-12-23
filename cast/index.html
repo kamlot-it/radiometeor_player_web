@@ -3,8 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Radio Meteor na TV</title>
+<!-- Opened early, so the sound and the cover start sooner. -->
+<link rel="preconnect" href="https://icecast.radiometeor.pl">
+<link rel="preconnect" href="https://api.deezer.com">
 <!-- Our Chromecast receiver: the sender casts the stream, this page shows
-     what is on air. It reads the title and cover itself, so a new track does
+     what is on air. It reads the title itself and takes the cover from the
+     phone (or finds it, if the phone says nothing), so a new track does
      not interrupt the sound. Register its address in the Google Cast SDK
      Developer Console as a Custom Receiver. -->
 <style>
@@ -21,28 +25,42 @@
   main { position: fixed; inset: 7vh 6vw; display: flex; flex-direction: column; }
   #station { height: 8vh; align-self: flex-start; }
   #now { flex: 1; display: flex; align-items: center; gap: 4.5vw; min-height: 0; }
-  #cover { width: 58vh; height: 58vh; object-fit: cover; border-radius: 3vh;
-    background: #1a1817; flex: none; }
+  #art { position: relative; width: 58vh; height: 58vh; flex: none; border-radius: 3vh;
+    overflow: hidden; background: #1a1817; }
+  #cover { width: 100%; height: 100%; object-fit: cover; transition: filter .3s; }
+  /* Over the cover, so it is seen from the sofa: waiting or paused. */
+  #mark { position: absolute; inset: 0; margin: auto; width: 16vh; height: 16vh; display: none; }
+  body:not([data-state="playing"]) #cover { filter: brightness(.45); }
+  body:not([data-state="playing"]) #mark { display: block; }
+  body[data-state="loading"] #mark { box-sizing: border-box; border-radius: 50%;
+    border: 1.6vh solid #fff3; border-top-color: #ff6600; animation: turn 1s linear infinite; }
+  body[data-state="paused"] #mark { background: linear-gradient(90deg,
+    transparent 18%, #fff 18% 40%, transparent 40% 60%, #fff 60% 82%, transparent 82%); }
+  @keyframes turn { to { transform: rotate(1turn); } }
   #words { min-width: 0; }
   h1 { margin: 0; font-size: 7.5vh; line-height: 1.35; font-weight: 700;
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   h2 { margin: 2vh 0 0; font-size: 4.2vh; line-height: 1.3; font-weight: 400; color: #b8b1ab; }
   #live { margin-top: 5vh; font-size: 3.2vh; font-weight: 600; display: flex;
-    align-items: center; gap: 1.4vh; color: #ff3b30; }
+    align-items: center; gap: 1.4vh; color: #b8b1ab; }
+  body[data-state="playing"] #live { color: #ff3b30; }
   #live i { width: 1.8vh; height: 1.8vh; border-radius: 50%; background: currentColor; }
 </style>
 </head>
-<body>
+<body data-state="loading">
 <video class="castMediaElement" autoplay></video>
 <div id="backdrop"></div><div id="shade"></div>
 <main>
   <img id="station" src="../assets/assets/images/rm_logowhite.png" alt="Radio Meteor">
   <div id="now">
-    <img id="cover" src="../assets/assets/images/logo.png" alt="">
+    <div id="art">
+      <img id="cover" src="../assets/assets/images/logo.png" alt="">
+      <div id="mark"></div>
+    </div>
     <div id="words">
       <h1 id="title">Radio Meteor</h1>
       <h2 id="artist"></h2>
-      <div id="live"><i></i>Na żywo</div>
+      <div id="live"><i></i><span id="word">Wczytywanie…</span></div>
     </div>
   </div>
 </main>
@@ -67,7 +85,7 @@ function jsonp(url) {
     const finish = (data) => {
       clearTimeout(timer); window[name] = () => {}; script.remove(); done(data);
     };
-    const timer = setTimeout(() => finish(null), 6000);
+    const timer = setTimeout(() => finish(null), 8000);
     window[name] = finish;
     script.onerror = () => finish(null);
     script.src = url + '&callback=' + name;
@@ -75,25 +93,149 @@ function jsonp(url) {
   });
 }
 
-const plain = (s) => (s || '').toLowerCase().normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '');
+// The same choice of cover as in the app, so the TV and the phone show the same
+// picture: keep in step with lib/ramowka/data/services/cover_lookup.dart.
 
-/** A cover only from a result by the same artist, so never a stranger's. */
-async function findCover(artist, title) {
-  if (!artist) return null;
-  const first = plain(artist.split(/,| feat\.? | ft\.? | x | vs\.? |&/i)[0]);
-  const same = (name) => {
-    const n = plain(name);
-    return n && first && (n.includes(first) || first.includes(n));
+/** Without what is added to a title but is not the song's name. */
+const stripExtras = (title) => title
+  .replace(/[\(\[][^\)\]]*[\)\]]/g, ' ')
+  .replace(/\s+-\s+(?:radio|single|album|extended|original|clean|explicit|remaster|remastered|live|acoustic|edit|version|mix|\d{4}).*$/i, ' ')
+  .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, ' ')
+  .replace(/\s+/g, ' ').trim();
+
+const FROM = 'ąćęłńóśźżáàâäãåéèêëíìîïñòôöõøúùûüýÿçšžčřďťň';
+const TO = 'acelnoszzaaaaaaeeeeiiiinooooouuuuyycszcrdtn';
+
+/** Lower case, no diacritics, no punctuation, single spaces. */
+const normalize = (s) => Array.from((s || '').toLowerCase(),
+  (c) => (FROM.includes(c) ? TO[FROM.indexOf(c)] : c)).join('')
+  .replace(/&/g, ' and ')
+  .replace(/['’`]/g, '')
+  .replace(/[^a-z0-9]+/g, ' ')
+  .replace(/^the\s+/, '')
+  .trim();
+
+function parseTrack(artist, title) {
+  const featured = title.match(/[\(\[]\s*(?:feat\.?|ft\.?|featuring)\s+([^\)\]]+)[\)\]]/i);
+  const credits = artist.split(
+    /\s*(?:,|&|\+|\/|\bfeat\.?|\bft\.?|\bfeaturing\b|\band\b|\bi\b|\bx\b|\bvs\.?)\s*/i);
+  if (featured) credits.push(featured[1]);
+  return {
+    artist: normalize(artist),
+    title: normalize(stripExtras(title)),
+    artists: credits.map(normalize).filter(Boolean),
+    searchArtist: artist.split(/\s+(?:feat\.?|ft\.?|featuring|x|vs\.?)\s+/i)[0].trim(),
+    searchTitle: stripExtras(title),
   };
-  const term = encodeURIComponent(artist.split(',')[0] + ' ' + title.replace(/\(.*?\)/g, ''));
-  const deezer = await jsonp('https://api.deezer.com/search?output=jsonp&limit=10&q=' + term);
-  const d = deezer && (deezer.data || []).find((r) => same(r.artist && r.artist.name));
-  if (d && d.album && d.album.cover_xl) return d.album.cover_xl;
-  const itunes = await jsonp(
-    'https://itunes.apple.com/search?entity=song&country=PL&limit=10&term=' + term);
-  const i = itunes && (itunes.results || []).find((r) => same(r.artistName));
-  return i ? i.artworkUrl100.replace('100x100', '600x600') : null;
+}
+
+/** Shared words, with a bonus when one side contains the other. */
+function similarity(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const ta = new Set(a.split(' '));
+  const tb = new Set(b.split(' '));
+  const common = [...ta].filter((w) => tb.has(w)).length;
+  const dice = 2 * common / (ta.size + tb.size);
+  return (a.includes(b) || b.includes(a)) && dice < 0.85 ? 0.85 : dice;
+}
+
+/** How well a hit matches, 0–1; a strong title cannot make up for the artist. */
+function score(q, c) {
+  const name = normalize(c.artist);
+  const artist = Math.max(...[q.artist, ...q.artists].map((a) => similarity(a, name)));
+  const title = similarity(q.title, normalize(stripExtras(c.title)));
+  if (artist < 0.6 || title < 0.6) return 0;
+  let s = 0.5 * artist + 0.5 * title;
+  if (c.compilation) s -= 0.05;
+  const other = /\b(karaoke|tribute|instrumental|cover|made famous|lullaby)\b/;
+  if (other.test(normalize(c.album)) || other.test(normalize(c.title))) s -= 0.15;
+  return s;
+}
+
+async function fromITunes(q) {
+  const data = await jsonp('https://itunes.apple.com/search?' + new URLSearchParams({
+    term: q.searchArtist + ' ' + q.searchTitle,
+    entity: 'song', media: 'music', country: 'PL', limit: '25',
+  }));
+  return ((data && data.results) || []).filter((r) => r.artworkUrl100).map((r) => ({
+    artist: r.artistName || '',
+    title: r.trackName || '',
+    album: r.collectionName,
+    compilation: (r.collectionArtistName || '').toLowerCase() === 'various artists',
+    url: r.artworkUrl100.replace('100x100bb', '600x600bb'),
+  }));
+}
+
+async function fromDeezer(q) {
+  const data = await jsonp('https://api.deezer.com/search?' + new URLSearchParams({
+    output: 'jsonp',
+    q: 'artist:"' + q.searchArtist + '" track:"' + q.searchTitle + '"',
+    limit: '25',
+  }));
+  return ((data && data.data) || []).filter((r) => r.album && r.album.cover_big).map((r) => ({
+    artist: (r.artist && r.artist.name) || '',
+    title: r.title || '',
+    album: r.album.title,
+    url: r.album.cover_xl || r.album.cover_big,
+  }));
+}
+
+/** Looks the track up by exact name, so its answer is trusted as it is. */
+async function fromLastFm(q) {
+  try {
+    const response = await fetch('https://ws.audioscrobbler.com/2.0/?' + new URLSearchParams({
+      method: 'track.getInfo', api_key: '820427453cdf28344805d30332653da3',
+      artist: q.searchArtist, track: q.searchTitle, autocorrect: '1', format: 'json',
+    }), { signal: AbortSignal.timeout(8000) });
+    const data = await response.json();
+    const images = data.track.album.image;
+    const url = images[images.length - 1]['#text'];
+    // Its grey star placeholder is not a cover.
+    return url.startsWith('http') && !url.includes('2a96cbd8b46e442fc41c2b86b821562f')
+      ? url : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function findCover(artist, title) {
+  const q = parseTrack(artist, title);
+  if (!q.artist || !q.title) return null;
+  const hits = (await Promise.all([fromITunes(q), fromDeezer(q)])).flat();
+  let best = null;
+  let bestScore = 0;
+  for (const hit of hits) {
+    const s = score(q, hit);
+    if (s > bestScore) { best = hit; bestScore = s; }
+  }
+  // Below this the station logo is better than the wrong record.
+  return bestScore >= 0.72 ? best.url : fromLastFm(q);
+}
+
+// What the phone shows, sent by it: the TV shows the same picture.
+const CHANNEL = 'urn:x-cast:pl.radiometeor.cover';
+let phone = null; // {artist, title, cover}
+let latest = null; // the track on air according to the radio
+
+const sameTrack = (a, b) => !!a && !!b && a.artist === b.artist && a.title === b.title;
+
+// Words and picture change together.
+function put(track, cover) {
+  $('title').textContent = track.title;
+  $('artist').textContent = track.artist;
+  show(cover);
+}
+
+function fromPhone(message) {
+  if (!message || typeof message.title !== 'string') return;
+  const cover = message.cover;
+  phone = {
+    artist: String(message.artist || ''),
+    title: message.title,
+    cover: typeof cover === 'string' && /^https?:\/\/[^"\\\s]+$/.test(cover) ? cover : null,
+  };
+  if (sameTrack(phone, latest)) put(latest, phone.cover);
 }
 
 async function poll() {
@@ -104,23 +246,49 @@ async function poll() {
     if (!raw || raw === shown) return;
     shown = raw;
     const at = raw.indexOf(' - ');
-    const artist = at < 0 ? '' : raw.slice(0, at).trim();
-    const title = at < 0 ? raw.trim() : raw.slice(at + 3).trim();
-    const cover = await findCover(artist, title);
+    const track = {
+      artist: at < 0 ? '' : raw.slice(0, at).trim(),
+      title: at < 0 ? raw.trim() : raw.slice(at + 3).trim(),
+    };
+    latest = track;
+    if (sameTrack(phone, track)) return put(track, phone.cover);
+    const cover = await findCover(track.artist, track.title);
     if (raw !== shown) return;
-    // Words and picture change together.
-    $('title').textContent = title;
-    $('artist').textContent = artist;
-    show(cover);
+    // The phone may have answered in the meantime; its choice wins.
+    put(track, sameTrack(phone, track) ? phone.cover : cover);
   } catch (e) {
     console.warn('Now playing not read', e);
   }
 }
 
+const WORDS = { playing: 'Na żywo', paused: 'Pauza', loading: 'Wczytywanie…' };
+
+function setState(state) {
+  if (document.body.dataset.state === state) return;
+  document.body.dataset.state = state;
+  $('word').textContent = WORDS[state];
+}
+
 show(null);
 poll();
 setInterval(poll, 5000);
-if (window.cast) cast.framework.CastReceiverContext.getInstance().start();
+if (window.cast) {
+  const context = cast.framework.CastReceiverContext.getInstance();
+  const player = context.getPlayerManager();
+  // Asked often instead of following events: whatever is not playing or
+  // paused (nothing loaded yet, buffering) is still on its way.
+  setInterval(() => {
+    const now = player.getPlayerState();
+    setState(now === 'PLAYING' ? 'playing' : now === 'PAUSED' ? 'paused' : 'loading');
+  }, 250);
+  const options = new cast.framework.CastReceiverOptions();
+  // Only a plain MP3 stream is played, so the HLS and DASH players would be
+  // downloaded for nothing.
+  options.skipPlayersLoad = true;
+  options.customNamespaces = { [CHANNEL]: cast.framework.system.MessageType.JSON };
+  context.addCustomMessageListener(CHANNEL, (event) => fromPhone(event.data));
+  context.start(options);
+}
 </script>
 </body>
 </html>
