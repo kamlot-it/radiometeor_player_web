@@ -285,6 +285,12 @@ if (window.cast) {
   // Only a plain MP3 stream is played, so the HLS and DASH players would be
   // downloaded for nothing.
   options.skipPlayersLoad = true;
+  // The radio sends about 4 s of sound at once and the rest only as it airs, so
+  // waiting for more than that (10 s by default) is silence after the tap.
+  options.playbackConfig = new cast.framework.PlaybackConfig();
+  options.playbackConfig.autoResumeDuration = 3;
+  // Below the above, or it would stop to buffer as soon as it started.
+  options.playbackConfig.autoPauseDuration = 1;
   options.customNamespaces = { [CHANNEL]: cast.framework.system.MessageType.JSON };
   context.addCustomMessageListener(CHANNEL, (event) => fromPhone(event.data));
   context.start(options);
