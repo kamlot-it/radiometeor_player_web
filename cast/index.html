@@ -276,10 +276,13 @@ if (window.cast) {
   const context = cast.framework.CastReceiverContext.getInstance();
   const player = context.getPlayerManager();
   // Asked often instead of following events: whatever is not playing or
-  // paused (nothing loaded yet, buffering) is still on its way.
+  // paused (nothing loaded yet, buffering) is still on its way. The TV says
+  // "playing" a moment before there is any sound, then buffers once more, so
+  // it counts only when the position has moved.
   setInterval(() => {
     const now = player.getPlayerState();
-    setState(now === 'PLAYING' ? 'playing' : now === 'PAUSED' ? 'paused' : 'loading');
+    const heard = now === 'PLAYING' && player.getCurrentTimeSec() > 0.7;
+    setState(heard ? 'playing' : now === 'PAUSED' ? 'paused' : 'loading');
   }, 250);
   const options = new cast.framework.CastReceiverOptions();
   // Only a plain MP3 stream is played, so the HLS and DASH players would be
