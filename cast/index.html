@@ -296,6 +296,15 @@ if (window.cast) {
   options.playbackConfig.autoPauseDuration = 1;
   options.customNamespaces = { [CHANNEL]: cast.framework.system.MessageType.JSON };
   context.addCustomMessageListener(CHANNEL, (event) => fromPhone(event.data));
+
+  // "Back" or "home" on the TV's remote only hides this page: the radio plays
+  // on unseen, and casting again does not bring the screen back. So leaving
+  // ends it, on the phone too. A moment's grace, in case it comes straight back.
+  let leaving;
+  context.addEventListener(cast.framework.system.EventType.VISIBILITY_CHANGED, (event) => {
+    clearTimeout(leaving);
+    if (!event.isVisible) leaving = setTimeout(() => context.stop(), 2000);
+  });
   context.start(options);
 }
 </script>
