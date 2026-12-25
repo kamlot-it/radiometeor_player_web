@@ -181,9 +181,7 @@ async function fromDeezer(q) {
   }));
 }
 
-async function findCover(artist, title) {
-  const q = parseTrack(artist, title);
-  if (!q.artist || !q.title) return null;
+async function askStores(q) {
   const hits = (await Promise.all([fromITunes(q), fromDeezer(q)])).flat();
   let best = null;
   let bestScore = 0;
@@ -193,6 +191,17 @@ async function findCover(artist, title) {
   }
   // Below this the station logo is better than the wrong record.
   return bestScore >= 0.72 ? best.url : null;
+}
+
+async function findCover(artist, title) {
+  const q = parseTrack(artist, title);
+  if (!q.artist || !q.title) return null;
+  const cover = await askStores(q);
+  if (cover) return cover;
+  // A long list of performers can find nothing where the first one does.
+  const first = q.searchArtist.split(/\s*[,;&+]\s*|\s+\/\s+/)[0].trim();
+  if (!first || first === q.searchArtist) return null;
+  return askStores({ ...q, searchArtist: first });
 }
 
 // What the phone shows, sent by it: the TV shows the same picture.
